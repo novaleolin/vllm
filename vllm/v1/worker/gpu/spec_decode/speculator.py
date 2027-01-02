@@ -13,7 +13,6 @@ import torch.nn as nn
 from vllm.compilation.wrapper import remove_bytecode_hooks
 from vllm.config import VllmConfig, get_layers_from_vllm_config
 from vllm.config.compilation import CUDAGraphMode
-from vllm.config.speculative import _DRAFT_VLLM_CONFIG_OVERRIDES
 from vllm.distributed.eplb.eplb_state import EplbState
 from vllm.distributed.parallel_state import only_parallel_groups_of
 from vllm.logger import init_logger
@@ -471,11 +470,12 @@ class DraftModelSpeculator(BaseSpeculator):
         # rebuilds each sub-config and drops engine-resolved init=False state
         # such as cache_config.kv_cache_layout.
         config = copy.copy(self.vllm_config)
-        for src, config_name, dst in _DRAFT_VLLM_CONFIG_OVERRIDES:
-            if (value := getattr(self.speculative_config, src)) is not None:
-                sub_config = copy.copy(getattr(config, config_name))
-                setattr(sub_config, dst, value)
-                setattr(config, config_name, sub_config)
+        changes = self.speculative_config.draft_config_changes(self.vllm_config)
+        for config_name, fields_ in changes.items():
+            sub_config = copy.copy(getattr(config, config_name))
+            for name, value in fields_.items():
+                setattr(sub_config, name, value)
+            setattr(config, config_name, sub_config)
         return config
 
     def set_attn(

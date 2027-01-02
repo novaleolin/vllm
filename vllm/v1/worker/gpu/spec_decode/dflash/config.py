@@ -47,6 +47,33 @@ class DFlashSpeculatorConfig(DraftModelSpeculatorConfig):
         return None
 
     @classmethod
+    def draft_config_changes(cls, spec, vllm_config):
+        from vllm.model_executor.models.qwen3_dflash import dflash_has_any_non_causal
+
+        # A causal-only target backend cannot run a non-causal draft layer.
+        return {
+            "attention_config": {
+                "use_non_causal": dflash_has_any_non_causal(
+                    spec.draft_model_config.hf_config
+                ),
+                "backend": cls.inherited_attention_backend(spec, vllm_config),
+            }
+        }
+
+    @classmethod
+    def inherited_attention_backend(cls, spec, vllm_config):
+        """The target attention backend the draft can use, or None to select."""
+        return None
+
+    @classmethod
+    def draft_parallel_config(cls, spec, target):
+        from vllm.v1.worker.gpu.spec_decode.dflash.utils import draft_parallel_config
+
+        return draft_parallel_config(
+            target, spec.draft_tensor_parallel_size or target.tensor_parallel_size
+        )
+
+    @classmethod
     def matches(cls, spec: "SpeculativeConfig") -> bool:
         return "dflash" in spec.draft_model_config.model.lower()
 

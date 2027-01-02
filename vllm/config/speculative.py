@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, get_args
 from pydantic import Field, SkipValidation, field_validator, model_validator
 
 from vllm.config import LoadConfig
+from vllm.config.aux_output import AuxOutputConfig
 from vllm.config.cache import CacheDType
 from vllm.config.kernel import (
     FLASHINFER_MOE_EP_BACKENDS,
@@ -2052,40 +2053,87 @@ class SpeculativeConfig:
         )
         return draft_vllm_config
 
-    def apply_draft_overrides(self, vllm_config: VllmConfig) -> VllmConfig:
-        """Overlay this config's draft overrides onto a target VllmConfig.
-
-        Only non-None model overrides are applied. A draft that leaves the
-        target's self-dispatching MoE backend gets the all-gather/reduce-scatter
-        all2all instead of `passthrough`. Draft EPLB settings are applied
-        separately, including the draft-specific redundant-expert count from
-        eplb_config.
-        """
-        overrides: dict[str, Any] = {}
+    def draft_config_changes(self, vllm_config: VllmConfig) -> dict[str, dict]:
+        """The sub-config fields a draft changes from the target's, as
+        `{sub_config: {field: value}}`. The only place that decides them: for
+        the config the draft is built with and for its attention metadata."""
+        config_cls = get_speculator_config_class(self)
+        changes = config_cls.draft_config_changes(self, vllm_config)
         for src, config_name, dst in _DRAFT_VLLM_CONFIG_OVERRIDES:
+            if src == "kv_cache_dtype" and config_cls.reads_target_kv:
+                continue
             if (value := getattr(self, src)) is not None:
-                overrides[config_name] = replace(
-                    getattr(vllm_config, config_name), **{dst: value}
-                )
+                changes.setdefault(config_name, {})[dst] = value
+        attention = changes.get("attention_config", {})
+        if "backend" in attention:
+            # The per-kind map would win over the draft's backend.
+            attention["backend_per_kind"] = {}
         # Per-layer KV cache dtypes index target layers, not draft layers.
         if vllm_config.cache_config.kv_cache_dtype_per_layer:
-            overrides["cache_config"] = replace(
-                overrides.get("cache_config", vllm_config.cache_config),
-                kv_cache_dtype_per_layer={},
-            )
+            changes.setdefault("cache_config", {})["kv_cache_dtype_per_layer"] = {}
+
+        # Derived: "passthrough" was picked for the target's MoE backend.
+        moe_backend = changes.get("kernel_config", {}).get("moe_backend")
         if (
-            self.moe_backend is not None
-            and self.moe_backend not in FLASHINFER_MOE_EP_BACKENDS
+            moe_backend is not None
+            and moe_backend not in FLASHINFER_MOE_EP_BACKENDS
             and vllm_config.parallel_config.all2all_backend
             == PASSTHROUGH_ALL2ALL_BACKEND
         ):
-            # A copy, as replace() would rerun DP port selection.
-            parallel_config = copy.copy(vllm_config.parallel_config)
-            parallel_config.all2all_backend = "allgather_reducescatter"
-            overrides["parallel_config"] = parallel_config
+            changes["parallel_config"] = {"all2all_backend": "allgather_reducescatter"}
+
+        # KV cache format: MLA-only values do not fit a draft without MLA.
+        if not config_cls.reads_target_kv and not self.draft_model_config.use_mla:
+            if self.kv_cache_dtype is None and str(
+                vllm_config.cache_config.cache_dtype
+            ).endswith("_ds_mla"):
+                changes.setdefault("cache_config", {})["cache_dtype"] = "auto"
+            backend = vllm_config.attention_config.backend
+            if "backend" not in attention and "MLA" in str(backend):
+                changes["attention_config"] = {"backend": None, "backend_per_kind": {}}
+        return changes
+
+    def apply_draft_overrides(self, vllm_config: VllmConfig) -> VllmConfig:
+        """The config a draft is built with, derived from the target's.
+
+        Returns `vllm_config` itself when the draft changes nothing."""
+        from vllm.model_executor.model_loader.utils import get_draft_load_config
+
+        config_cls = get_speculator_config_class(self)
+        target_parallel = vllm_config.parallel_config
+        overrides: dict[str, Any] = {}
+        parallel = config_cls.draft_parallel_config(self, target_parallel)
+        if parallel is not target_parallel:
+            overrides["parallel_config"] = parallel
+        for name, fields_ in self.draft_config_changes(vllm_config).items():
+            base = overrides.get(name, getattr(vllm_config, name))
+            if name == "parallel_config":
+                # A copy, as replace() would rerun DP port selection.
+                base = copy.copy(base)
+                for field_name, value in fields_.items():
+                    setattr(base, field_name, value)
+                overrides[name] = base
+            else:
+                overrides[name] = replace(base, **fields_)
+        load_config = get_draft_load_config(vllm_config)
+        if load_config is not vllm_config.load_config:
+            overrides["load_config"] = load_config
+        # Target-only features.
+        if vllm_config.lora_config is not None:
+            overrides["lora_config"] = None
+        if vllm_config.aux_output_config != AuxOutputConfig():
+            overrides["aux_output_config"] = AuxOutputConfig()
+        draft = vllm_config
+        # One rebuild, so validation never sees a half-applied draft config.
         if overrides:
-            vllm_config = replace(vllm_config, **overrides)
-        return self.apply_draft_eplb_overrides(vllm_config)
+            draft = replace(vllm_config, **overrides)
+        draft = self.apply_draft_eplb_overrides(draft)
+        # Identity: replace() derives it again and loses the engine's value.
+        if draft.parallel_config is not target_parallel:
+            draft.parallel_config.data_parallel_index = (
+                target_parallel.data_parallel_index
+            )
+        return draft
 
     @field_validator("moe_backend")
     @classmethod

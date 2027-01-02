@@ -23,7 +23,7 @@ logger = init_logger(__name__)
 if TYPE_CHECKING:
     from transformers import PreTrainedConfig
 
-    from vllm.config import ModelConfig, ParallelConfig, SpeculativeConfig
+    from vllm.config import ModelConfig, ParallelConfig, SpeculativeConfig, VllmConfig
 
 _PKG = "vllm.v1.worker.gpu.spec_decode"
 
@@ -186,6 +186,24 @@ class SpeculatorConfig:
         max_num_batched_tokens, which limits max_num_active_seqs, or None if
         unlimited (e.g. when it's sized by the target's scheduled tokens)."""
         return None
+
+    # The draft reads the target's KV cache and has no format of its own.
+    reads_target_kv: ClassVar[bool] = False
+
+    @classmethod
+    def draft_config_changes(
+        cls, spec: "SpeculativeConfig", vllm_config: "VllmConfig"
+    ) -> dict[str, dict[str, Any]]:
+        """Fields this kind of draft always changes from the target's config.
+        See `SpeculativeConfig.draft_config_changes`."""
+        return {}
+
+    @classmethod
+    def draft_parallel_config(
+        cls, spec: "SpeculativeConfig", target: "ParallelConfig"
+    ) -> "ParallelConfig":
+        """The parallel config this kind of draft is built with."""
+        return target
 
     def hash_factors(self) -> list[Any]:
         """Extra factors of `SpeculativeConfig.compile_factors`."""

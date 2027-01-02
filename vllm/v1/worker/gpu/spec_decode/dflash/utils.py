@@ -8,7 +8,6 @@ import torch.nn as nn
 from vllm.config import ParallelConfig, VllmConfig, replace
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.model_loader import get_model
-from vllm.model_executor.model_loader.utils import get_draft_load_config
 from vllm.v1.worker.gpu.spec_decode.eagle.utils import (
     _should_share,
     get_target_lm_head,
@@ -52,38 +51,11 @@ def draft_parallel_config(
 
 def load_dflash_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Module:
     from vllm.compilation.backends import set_model_tag
-    from vllm.model_executor.models.qwen3_dflash import (
-        dflash_has_any_non_causal,
-    )
 
     speculative_config = vllm_config.speculative_config
     assert speculative_config is not None
     draft_model_config = speculative_config.draft_model_config
-    # Select an attention backend that supports the drafter's attention: mixing
-    # a non-causal layer onto a causal-only backend would fail.
-    draft_vllm_config = replace(
-        vllm_config,
-        parallel_config=draft_parallel_config(
-            vllm_config.parallel_config,
-            speculative_config.draft_tensor_parallel_size
-            or vllm_config.parallel_config.tensor_parallel_size,
-        ),
-        attention_config=replace(
-            vllm_config.attention_config,
-            use_non_causal=dflash_has_any_non_causal(draft_model_config.hf_config),
-            backend=speculative_config.attention_backend,
-        ),
-        cache_config=(
-            replace(
-                vllm_config.cache_config,
-                cache_dtype=speculative_config.kv_cache_dtype,
-            )
-            if speculative_config.kv_cache_dtype is not None
-            else vllm_config.cache_config
-        ),
-        load_config=get_draft_load_config(vllm_config),
-    )
-    draft_vllm_config = speculative_config.apply_draft_eplb_overrides(draft_vllm_config)
+    draft_vllm_config = speculative_config.apply_draft_overrides(vllm_config)
     # Build the draft's weights and KV cache in its own dtype (see
     # DFlashSpeculatorConfig.resolve_draft_dtype); a no-op when it matches the
     # target's.

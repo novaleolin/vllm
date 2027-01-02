@@ -40,6 +40,29 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
     supports_pcp = True
 
     @classmethod
+    def inherited_attention_backend(cls, spec, vllm_config):
+        from vllm.v1.worker.gpu.spec_decode.dspark.utils import (
+            _resolve_dspark_attention_backend,
+        )
+
+        return _resolve_dspark_attention_backend(
+            spec.draft_model_config, None, vllm_config.attention_config.backend
+        )
+
+    @classmethod
+    def draft_parallel_config(cls, spec, target):
+        from vllm.v1.worker.gpu.spec_decode.dspark.utils import (
+            _get_dspark_parallel_config,
+        )
+
+        return _get_dspark_parallel_config(
+            target,
+            spec.draft_parallel_config.tensor_parallel_size,
+            spec.draft_model_config,
+            spec.draft_enable_eplb,
+        )
+
+    @classmethod
     def matches(cls, spec: "SpeculativeConfig") -> bool:
         # e.g. deepseek-ai/dspark_qwen3_8b_block7
         return "dspark" in spec.draft_model_config.model.lower()

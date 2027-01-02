@@ -51,12 +51,11 @@ class Gemma4Speculator(TargetDependentARSpeculator):
         target_model: nn.Module,
         target_attn_layer_names: set[str],
     ) -> nn.Module:
-        # The draft keeps the target's model_config, with only the draft EPLB
-        # settings applied: Gemma4MTPModel reads its own config from
-        # speculative_config.draft_model_config, and pairing the dense draft
-        # with the target's parallel_config fails validation under expert
+        # The draft keeps the target's model_config: Gemma4MTPModel reads its own
+        # from speculative_config.draft_model_config, and pairing the dense
+        # draft with the target's parallel_config fails validation under expert
         # parallelism.
-        draft_vllm_config = self.speculative_config.apply_draft_eplb_overrides(
+        draft_vllm_config = self.speculative_config.apply_draft_overrides(
             self.vllm_config
         )
         with set_model_tag("eagle_head"):

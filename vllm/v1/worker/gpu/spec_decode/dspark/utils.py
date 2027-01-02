@@ -5,7 +5,6 @@ import torch.nn as nn
 
 from vllm.config import ModelConfig, ParallelConfig, VllmConfig, replace
 from vllm.logger import init_logger
-from vllm.model_executor.model_loader.utils import get_draft_load_config
 from vllm.v1.attention.backends.registry import AttentionBackendEnum
 from vllm.v1.worker.gpu.spec_decode.dspark.config import dspark_draft_supports_eplb
 
@@ -97,7 +96,6 @@ def load_dspark_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Mo
 
     from vllm.compilation.backends import set_model_tag
     from vllm.model_executor.model_loader import get_model
-    from vllm.model_executor.models.qwen3_dflash import dflash_has_any_non_causal
     from vllm.model_executor.models.utils import get_draft_quant_config
     from vllm.v1.worker.gpu.spec_decode.eagle.utils import (
         get_target_lm_head,
@@ -105,37 +103,7 @@ def load_dspark_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Mo
         share_target_lm_head,
     )
 
-    draft_attention_backend = _resolve_dspark_attention_backend(
-        draft_model_config,
-        speculative_config.attention_backend,
-        vllm_config.attention_config.backend,
-    )
-
-    draft_vllm_config = speculative_config.apply_draft_overrides(
-        replace(
-            vllm_config,
-            parallel_config=_get_dspark_parallel_config(
-                vllm_config.parallel_config,
-                speculative_config.draft_parallel_config.tensor_parallel_size,
-                draft_model_config,
-                speculative_config.draft_enable_eplb,
-            ),
-            attention_config=replace(
-                vllm_config.attention_config,
-                use_non_causal=dflash_has_any_non_causal(draft_model_config.hf_config),
-                backend=draft_attention_backend,
-            ),
-            cache_config=(
-                replace(
-                    vllm_config.cache_config,
-                    cache_dtype=speculative_config.kv_cache_dtype,
-                )
-                if speculative_config.kv_cache_dtype is not None
-                else vllm_config.cache_config
-            ),
-            load_config=get_draft_load_config(vllm_config),
-        )
-    )
+    draft_vllm_config = speculative_config.apply_draft_overrides(vllm_config)
     # VllmConfig post-init restores the target's quant config because the target
     # config is retained for DSpark's target-layer metadata, so we must override it.
     draft_vllm_config.quant_config = get_draft_quant_config(vllm_config)

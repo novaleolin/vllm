@@ -3,7 +3,7 @@
 import torch
 import torch.nn as nn
 
-from vllm.config import VllmConfig, replace
+from vllm.config import VllmConfig
 from vllm.config.quantization import QuantSpec
 from vllm.lora.layers.base import BaseLayerWithLoRA
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
@@ -11,7 +11,6 @@ from vllm.model_executor.layers.quantization.online.lm_head import (
     quantized_lm_head_copy,
 )
 from vllm.model_executor.model_loader import get_model
-from vllm.model_executor.model_loader.utils import get_draft_load_config
 from vllm.model_executor.models.utils import PPMissingLayer, resolve_lm_head
 from vllm.utils.mem_utils import device_memory_info
 
@@ -126,9 +125,6 @@ def load_eagle_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Mod
     assert speculative_config is not None
     draft_model_config = speculative_config.draft_model_config
     vllm_config = speculative_config.apply_draft_overrides(vllm_config)
-    draft_load_config = get_draft_load_config(vllm_config)
-    if draft_load_config is not vllm_config.load_config:
-        vllm_config = replace(vllm_config, load_config=draft_load_config)
     with set_model_tag("eagle_head"):
         eagle_model = get_model(
             vllm_config=vllm_config, model_config=draft_model_config
