@@ -55,6 +55,7 @@ class _FakeParallelConfig:
         default_factory=lambda: _FakeEPLBConfig(num_redundant_experts=32)
     )
     enable_elastic_ep: bool = True
+    dbo_schedule: str | None = None
 
     def __post_init__(self) -> None:
         if not self.enable_eplb and self.eplb_config.num_redundant_experts:
@@ -95,6 +96,23 @@ def test_dspark_parallel_config_preserves_eplb_for_dsv4_and_dsv41(
     assert draft_config.eplb_config.num_redundant_experts == 32
     assert not draft_config.enable_elastic_ep
     assert draft_config.eplb_config is target_config.eplb_config
+
+
+def test_dspark_draft_at_tp1_reresolves_dbo_schedule():
+    """A TP-1 DSpark draft under a pure-TP target re-resolves the schedule for
+    its own topology, as a DFlash draft does."""
+    target_config = ParallelConfig(tensor_parallel_size=2)
+    assert target_config.dbo_schedule == "all-reduce-overlap"
+
+    draft_config = _get_dspark_parallel_config(
+        target_config,
+        tensor_parallel_size=1,
+        draft_model_config=_FakeModelConfig(hf_config=_FakeHFConfig("qwen3")),
+    )
+
+    assert draft_config.tensor_parallel_size == 1
+    assert draft_config.dbo_schedule == "dispatch-combine-overlap"
+    assert target_config.dbo_schedule == "all-reduce-overlap"
 
 
 def test_dspark_parallel_config_can_disable_draft_eplb():

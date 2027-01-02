@@ -54,6 +54,13 @@ def _get_dspark_parallel_config(
             "speculative_config.draft_enable_eplb."
         )
 
+    # As for DFlash: the target's `dbo_schedule` was derived for the target's TP
+    # size, so a draft at another TP size re-resolves it.
+    dbo_schedule = (
+        parallel_config.dbo_schedule
+        if tensor_parallel_size == parallel_config.tensor_parallel_size
+        else None
+    )
     if enable_draft_eplb:
         eplb_config = parallel_config.eplb_config
         # The target's EPLB initial placement never applies to the draft.
@@ -65,6 +72,7 @@ def _get_dspark_parallel_config(
             tensor_parallel_size=tensor_parallel_size,
             eplb_config=eplb_config,
             enable_elastic_ep=False,
+            dbo_schedule=dbo_schedule,
         )
 
     return replace(
@@ -78,6 +86,7 @@ def _get_dspark_parallel_config(
             initial_placement=None,
         ),
         enable_elastic_ep=False,
+        dbo_schedule=dbo_schedule,
     )
 
 
